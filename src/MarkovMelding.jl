@@ -133,7 +133,7 @@ function validate_link_priors(priors::AbstractVector{<:Distributions.Distributio
         ))
 
     # Prevent mixing constrained and unconstrained priors (or mismatched bounds)
-    !allequal(Distributions.support(p) for p in priors) &&
+    !allequal((minimum(p), maximum(p)) for p in priors) &&
         throw(ArgumentError("""
             Link parameter has mismatched prior supports across submodels (e.g. constrained vs. unconstrained).
             This is not currently supported. Please re-examine your link parameter definitions."""
@@ -158,6 +158,7 @@ function validate_pooling(pooling::Dictatorial, M::Integer)
     pooling.dictator <= M || throw(
         ArgumentError("Dictator pooling with index $(pooling.dictator) exceeds the number of submodels ($M)")
     )
+    return nothing
 end
 
 """
