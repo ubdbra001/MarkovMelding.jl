@@ -215,28 +215,37 @@ function validate_pooling(pooling::Dictatorial, M::Integer)
 end
 
 """
-    build_param_map(submodels, links)
+    build_param_map(submodels::AbstractVector{<:BUGSModel}, links::AbstractVector{<:VarName}) -> ParameterMap
 
-Walk over submodels to identify positions of parameters for extraction from sample.
+Construct a [`ParameterMap`](@ref) aligning the parameters of `submodels` into a single
+global parameter space.
+
+Each submodel's link parameter in `links` is assigned to global index `1`, while all
+remaining local parameters are assigned sequential indices starting from `2`.
+
+# Arguments
+- `submodels`: Compiled submodels to be melded.
+- `links`: Variable names identifying the shared link parameter in each submodel.
+
+# Returns
+- A [`ParameterMap`](@ref) storing per-submodel parameter names, global index mappings, and the total global dimension.
 """
 function build_param_map(submodels::AbstractVector{<:BUGSModel}, links::AbstractVector{<:VarName})
     curr_slot = 1
 
-    model_vec = Vector{Vector{Int}}()
+    all_names = Vector{Vector{VarName}}()
+    all_indices = Vector{Vector{Int}}()
 
     for (model, link) in zip(submodels, links)
 
-        param_vec = Int[]
+        names = collect(VarName, model_parameters(model))
+        indices = [var == link ? 1 : (curr_slot += 1) for var in names]
 
-        for var in model_parameters(model)
-            slot = (var == link) ? 1 : (curr_slot += 1)
-            push!(param_vec, slot)
-        end
-
-        push!(model_vec, param_vec)
+        push!(all_names, names)
+        push!(all_indices, indices)
     end
 
-    return Tuple(model_vec), curr_slot
+    return ParameterMap(Tuple(all_names), Tuple(all_indices), curr_slot)
 end
 
 """
