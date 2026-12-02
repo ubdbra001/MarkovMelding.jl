@@ -22,6 +22,7 @@ using JuliaBUGS: model_parameters, BUGSModel, Bijectors
 using Random
 using Distributions
 using AbstractPPL: VarName
+using MetaGraphsNext: inneighbor_labels
 
 export meld, MeldedModel
 export AbstractPooling, ProductOfExperts, Dictatorial
@@ -106,6 +107,41 @@ function extract_prior(model, link_symbol::VarName)
     loop_vars = hasproperty(node_info, :loop_vars) ? node_info.loop_vars : NamedTuple()
 
     return node_info.node_function(env, loop_vars)
+end
+
+"""
+    validate_link_parameter(model::BUGSModel, link_name::VarName)
+
+Validate that `link_name` is a valid root prior parameter in `model` for Markov melding.
+
+# Arguments
+- `model::BUGSModel`: A compiled submodel whose graph contains `link_name`.
+- `link_name::VarName`: The variable name of the candidate link parameter.
+
+# Throws
+- `ArgumentError`: If `link_name` is missing from `model`, is deterministic rather than stochastic, is observed data, or depends on parent nodes in the model graph.
+
+# Returns
+- `nothing` if all checks pass.
+"""
+function validate_link_parameter(model::BUGSModel, link_name::VarName)
+    g = model.g
+    haskey(g, link_name) || throw(
+        ArgumentError("Link parameter `$link_name` not found in submodel.")
+    )
+
+    info = g[link_name]
+    info.is_stochastic || throw(
+        ArgumentError("Deterministic link parameters are not currently supported (got `$link_name`).")
+    )
+    !info.is_observed || throw(
+        ArgumentError("Link parameter `$link_name` cannot be observed data.")
+    )
+    isempty(inneighbor_labels(g, link_name)) || throw(
+        ArgumentError("Link parameter `$link_name` cannot have parent nodes in the submodel graph.")
+    )
+
+    return nothing
 end
 
 """
@@ -228,8 +264,8 @@ function meld(
 
     validate_pooling(pooling, M)
 
-
-
+    validate_link_parameter.(submodels, links)
+    
     priors = extract_prior.(submodels, links)
     
     # Ensure that all priors have the same support
