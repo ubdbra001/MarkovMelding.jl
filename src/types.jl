@@ -46,6 +46,30 @@ struct SharedLink{B}
 end
 
 """
+    Base.show(io::IO, sl::SharedLink)
+
+Display a human-readable summary of `sl`, detailing the number of submodels,
+the shared parameter support, the inverse bijector type, and each submodel's
+link variable name and marginal prior distribution.
+"""
+function Base.show(io::IO, sl::SharedLink)
+    n = length(sl.names)
+    support = isempty(sl.priors) ? "unknown" : (minimum(sl.priors[1]), maximum(sl.priors[1]))
+    transform = nameof(typeof(sl.inv_b))
+    pad = isempty(sl.names) ? 0 : maximum(length ∘ string, sl.names)
+
+    println(io, "SharedLink")
+    println(io, "  submodels : $n")
+    println(io, "  support   : $support")
+    println(io, "  transform : $transform")
+    print(io,   "  marginals :")
+    for (i, (name, prior)) in enumerate(zip(sl.names, sl.priors))
+        println(io)
+        print(io, "    [$i] ", rpad(string(name), pad), " ~ ", prior)
+    end
+end
+
+"""
     ParameterMap{N}
 
 Mapping between a global unconstrained parameter vector and the local parameter
@@ -93,4 +117,33 @@ struct MeldedModel{P<:AbstractPooling, B}
     link::SharedLink{B}
     pooling::P
     param_map::ParameterMap
+end
+
+"""
+    Base.show(io::IO, m::MeldedModel)
+
+Display a human-readable summary of `m`, showing the number of submodels, total global
+parameter dimension, pooling strategy, shared link parameter specification, and per-submodel
+parameter-to-index mappings.
+"""
+function Base.show(io::IO, m::MeldedModel)
+    n_sub = length(m.submodels)
+    dim = m.param_map.dimension
+    sl = m.link
+    support = isempty(sl.priors) ? "unknown" : (minimum(sl.priors[1]), maximum(sl.priors[1]))
+    transform = nameof(typeof(sl.inv_b))
+    pad = isempty(sl.names) ? 0 : maximum(length ∘ string, sl.names)
+
+    println(io, "MeldedModel ($n_sub submodels, global dimension = $dim)")
+    println(io, "  Pooling : $(m.pooling)")
+    println(io, "  Link    : support = $support, transform = $transform")
+    for (i, (name, prior)) in enumerate(zip(sl.names, sl.priors))
+        println(io, "    [$i] ", rpad(string(name), pad), " ~ ", prior)
+    end
+    print(io, "  Parameters :")
+    for (i, (names, idxs)) in enumerate(zip(m.param_map.names, m.param_map.indices))
+        pairs = join(("$n => $idx" for (n, idx) in zip(names, idxs)), ", ")
+        println(io)
+        print(io, "    [$i] $pairs")
+    end
 end
