@@ -300,14 +300,13 @@ function meld(
 
     shared_link = SharedLink(links, priors, inv_b)
 
-    param_indices, total_dims = build_param_map(submodels, links)
+    param_map = build_param_map(submodels, links)
 
     return MeldedModel(
         submodels,
         shared_link,
         pooling,
-        collect(param_indices),
-        total_dims,
+        param_map
     )
 end
 
