@@ -91,23 +91,21 @@ struct ParameterMap{N}
 end
 
 """
-    MeldedModel
+    MeldedModel{P<:AbstractPooling, B}
 
-The Markov melded target built by [`meld`](@ref).
+The Markov melded target model constructed by [`meld`](@ref).
 
 # Fields
-- `submodels`: The submodels passed to `meld`.
-- `links`: Details of the link parameters of the melded model
-- `pooling`: The Pooling method used to meld the submodels.
-- `param_indices`: Indices mapping the global sample to specific submodel parameters.
-- `dimension`: Dimensions of the global sample.
+- `submodels::Vector`: The compiled submodels combined in the melded target.
+- `link::SharedLink{B}`: Shared link parameter metadata, marginal priors, and link transformation.
+- `pooling::P`: The pooling strategy used to combine the link parameter's marginal priors.
+- `param_map::ParameterMap`: Index mapping between the global parameter vector and each submodel's local parameters.
 """
 struct MeldedModel{P<:AbstractPooling, B}
     submodels::Vector
     link::SharedLink{B}
     pooling::P
-    param_indices::Vector
-    dimension::Int
+    param_map::ParameterMap
 end
 
 """
