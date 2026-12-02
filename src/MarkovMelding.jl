@@ -247,21 +247,22 @@ function build_param_map(submodels::AbstractVector{<:BUGSModel}, links::Abstract
 end
 
 """
-    extract_submodel_params(param_indices, theta_global::AbstractVector)
+    extract_submodel_params(param_map::ParameterMap, theta_global::AbstractVector)
 
-Extracts the parameter values for each submodel from the theta_global vector
+Extract a tuple of parameter vectors for each submodel from `theta_global` according
+to the index mappings in `param_map`.
 """
-function extract_submodel_params(param_indices, theta_global::AbstractVector)
-    return map(idx -> theta_global[idx], param_indices)
+function extract_submodel_params(param_map::ParameterMap, theta_global::AbstractVector)
+    return map(idx -> theta_global[idx], param_map.indices)
 end
 
 """
     extract_submodel_params(melded::MeldedModel, theta_global::AbstractVector)
 
-Convenience function for extracting submodel parameters
+Convenience method to extract submodel parameter vectors directly from a [`MeldedModel`](@ref).
 """
 extract_submodel_params(melded::MeldedModel, theta_global::AbstractVector) =
-    extract_submodel_params(melded.param_indices, theta_global)
+    extract_submodel_params(melded.param_map, theta_global)
 
 """
     meld(
