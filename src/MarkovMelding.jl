@@ -74,6 +74,23 @@ struct SharedLink{B}
 end
 
 """
+    ParameterMap{N}
+
+Mapping between a global unconstrained parameter vector and the local parameter
+vectors of `N` submodels in a [`MeldedModel`](@ref).
+
+# Fields
+- `names::NTuple{N, Vector{VarName}}`: Ordered parameter names for each submodel.
+- `indices::NTuple{N, Vector{Int}}`: Global vector indices corresponding to each submodel's parameters. The shared link parameter always maps to index `1`.
+- `dimension::Int`: Total number of unique unconstrained parameters across all submodels.
+"""
+struct ParameterMap{N}
+    names::NTuple{N, Vector{VarName}}
+    indices::NTuple{N, Vector{Int}}
+    dimension::Int
+end
+
+"""
     MeldedModel
 
 The Markov melded target built by [`meld`](@ref).
