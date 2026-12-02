@@ -340,7 +340,7 @@ function adjust_prior_logdensity(p::Dictatorial, priors, phi_val)
 end
 
 # Set the total count of unique parameters across all submodels
-LogDensityProblems.dimension(melded::MeldedModel) = melded.dimension
+LogDensityProblems.dimension(melded::MeldedModel) = melded.param_map.dimension
 
 # Declare basic log-density capability (LogDensityOrder{0} means target evaluation only)
 LogDensityProblems.capabilities(::Type{<:MeldedModel}) = LogDensityProblems.LogDensityOrder{0}()
@@ -388,7 +388,7 @@ function _bundle_melded(
             nothing,
             Vector{AbstractMCMC.ParamsWithStats},
         )
-        for (m, idx) in zip(melded.submodels, melded.param_indices)
+        for (m, idx) in zip(melded.submodels, melded.param_map.indices)
     ]
 
     return [
