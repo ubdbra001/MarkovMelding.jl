@@ -67,7 +67,7 @@ Holds details of link parameters
   constrained prior support (shared across all submodels).
 """
 struct SharedLink{B}
-    names::Vector{Symbol}
+    names::Vector{<:VarName}
     priors::Vector
     inv_b::B
 end
@@ -97,9 +97,8 @@ end
 
 Extracts the prior distribution of the specified parameter from the model.
 """
-function extract_prior(model, link_symbol::Symbol)
-    vn = VarName{link_symbol}()
-    node_info = model.g[vn]
+function extract_prior(model, link_symbol::VarName)
+    node_info = model.g[link_symbol]
 
     !node_info.is_stochastic && error("Link parameter $link_symbol must be a stochastic variable (~).")
 
@@ -166,14 +165,12 @@ end
 
 Walk over submodels to identify positions of parameters for extraction from sample.
 """
-function build_param_map(submodels, links)
-    link_vns = [VarName{l}() for l in links]
-
+function build_param_map(submodels::AbstractVector{<:BUGSModel}, links::AbstractVector{<:VarName})
     curr_slot = 1
 
     model_vec = Vector{Vector{Int}}()
 
-    for (model, link) in zip(submodels, link_vns)
+    for (model, link) in zip(submodels, links)
 
         param_vec = Int[]
 
@@ -207,30 +204,32 @@ extract_submodel_params(melded::MeldedModel, theta_global::AbstractVector) =
 
 """
     meld(
-    submodels::AbstractVector,
-    links::AbstractVector,
+    submodels::AbstractVector{<:BUGSModel},
+    link_syms::AbstractVector{Symbol},
     pooling::AbstractPooling
 )
 
 Meld the submodels in preparation for sampling. 
-The user should provide a Vector of models, a Vector of symbols identifying the linking
+The user should provide a Vector of BUGS models, a Vector of symbols identifying the linking
 parameter for each model, and a pooling method.
 """
 function meld(
-    submodels::AbstractVector,
-    links::AbstractVector,
+    submodels::AbstractVector{<:BUGSModel},
+    link_syms::AbstractVector{Symbol},
     pooling::AbstractPooling
 )
     M = length(submodels)
     M >= 1 || throw(ArgumentError("There should be at least one submodel for melding"))
 
-    length(links) == M || throw(ArgumentError("got $(length(links)) link specifications for $M submodels"))
+    length(link_syms) == M || throw(ArgumentError("got $(length(link_syms)) link specifications for $M submodels"))
+
+    links = map(s -> VarName{s}(), link_syms)
 
     validate_pooling(pooling, M)
 
-    models = BUGSModel[m for m in submodels]
 
-    priors = extract_prior.(models, links)
+
+    priors = extract_prior.(submodels, links)
     
     # Ensure that all priors have the same support
     validate_link_priors(priors)
