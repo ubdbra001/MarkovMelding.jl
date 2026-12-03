@@ -1,5 +1,6 @@
 using Test
 using JuliaBUGS
+using Distributions
 
 using MarkovMelding
 import MarkovMelding as MM
