@@ -27,3 +27,47 @@ const MELDED_CONSTRAINED = meld(
     ProductOfExperts(),
 )
 
+@testset "Helper tests" begin
+    
+    @testset "Extract submodel param tests" begin
+        
+        pm = MM.ParameterMap(
+            (
+                VarName[VarName{:phi}(), VarName{:mu1}()],
+                VarName[VarName{:sigma2}(), VarName{:theta}(), VarName{:mu2}()],
+                VarName[VarName{:eta}()],
+            ),
+            ([1, 2], [3, 1, 4], [1]),
+            4,
+        )
+
+        theta_global = [10.0, 20.0, 30.0, 40.0]
+
+        @testset "ParameterMap overload" begin
+            sub_params = MM.extract_submodel_params(pm, theta_global)
+
+            @test sub_params isa NTuple{3, Vector{Float64}}
+            @test sub_params[1] == [10.0, 20.0]
+            @test sub_params[2] == [30.0, 10.0, 40.0]
+            @test sub_params[3] == [10.0]
+        end
+
+        @testset "MeldedModel convenience overload" begin
+            for melded in (MELDED_POE, MELDED_CONSTRAINED)
+                theta = collect(1.0:Float64(melded.param_map.dimension))
+                expected = MM.extract_submodel_params(melded.param_map, theta)
+
+                actual = MM.extract_submodel_params(melded, theta)
+                @test actual == expected
+                @test typeof(actual) === typeof(expected)
+            end
+        end
+
+        @testset "Param extraction bounds tests" begin
+            short_theta = ones(MELDED_POE.param_map.dimension - 1)
+            @test_throws BoundsError MM.extract_submodel_params(MELDED_POE, short_theta)
+            @test_throws BoundsError MM.extract_submodel_params(MELDED_POE, Float64[])
+        end
+    end
+
+  end
