@@ -1,5 +1,10 @@
 using LogDensityProblems
 using Bijectors
+using AdvancedMH
+using AbstractMCMC
+using Random
+using LinearAlgebra
+using MCMCChains
 
 # 1. Unconstrained (-Inf, Inf) 2-model meld (dimension = 3: shared link + mu_local, sigma)
 const MELDED_POE = meld(
@@ -207,5 +212,66 @@ end
         # Truncated or empty parameter vectors
         @test_throws BoundsError LogDensityProblems.logdensity(MELDED_POE, [0.1, 0.2])
         @test_throws BoundsError LogDensityProblems.logdensity(MELDED_POE, Float64[])
+    end
+end
+
+@testset "MCMC sampling & chain bundling" begin
+    rng = MersenneTwister(88)
+    n_draws = 50
+
+    @testset "Default chain_type (Vector{ParamsWithStats})" begin
+        d = LogDensityProblems.dimension(MELDED_POE)
+        sampler = AdvancedMH.RWMH(MvNormal(zeros(d), 0.25 * I))
+
+        draws = AbstractMCMC.sample(rng, MELDED_POE, sampler, n_draws, progress = false)
+
+        @test draws isa Vector{<:AbstractMCMC.ParamsWithStats}
+        @test length(draws) == n_draws
+
+        # All parameters from both submodels are present in every draw
+        expected_keys = Set([
+            VarName{:phi}(),
+            VarName{:theta}(),
+            VarName{:mu_local}(),
+            VarName{:sigma}(),
+        ])
+        @test all(d -> expected_keys ⊆ keys(d.params), draws)
+        @test all(d -> d.params[VarName{:sigma}()] > 0.0, draws)
+        @test all(d -> d.params[VarName{:phi}()] == d.params[VarName{:theta}()], draws)
+        @test all(d -> hasproperty(d.stats, :lp), draws)
+    end
+
+    @testset "Constrained link untransformation" begin
+        d = LogDensityProblems.dimension(MELDED_CONSTRAINED)
+        sampler = AdvancedMH.RWMH(MvNormal(zeros(d), 0.25 * I))
+
+        draws = AbstractMCMC.sample(rng, MELDED_CONSTRAINED, sampler, n_draws, progress = false)
+
+        # Linked parameters `phi` (Gamma) and `sigma` (Exponential) must lie in (0, Inf)
+        @test all(d -> d.params[VarName{:phi}()] > 0.0, draws)
+        @test all(d -> d.params[VarName{:sigma}()] > 0.0, draws)
+        @test all(d -> d.params[VarName{:phi}()] == d.params[VarName{:sigma}()], draws)
+    end
+
+    @testset "Custom chain_type, discard_initial, and thinning" begin
+        d = LogDensityProblems.dimension(MELDED_POE)
+        sampler = AdvancedMH.RWMH(MvNormal(zeros(d), 0.25 * I))
+
+        chain = AbstractMCMC.sample(
+            rng,
+            MELDED_POE,
+            sampler,
+            n_draws;
+            chain_type = MCMCChains.Chains,
+            discard_initial = 10,
+            thinning = 2,
+            progress = false,
+        )
+
+        @test chain isa MCMCChains.Chains
+        @test :phi in names(chain, :parameters)
+        @test :mu_local in names(chain, :parameters)
+        @test :sigma in names(chain, :parameters)
+        @test range(chain) == 11:2:109
     end
 end
