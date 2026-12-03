@@ -1,5 +1,5 @@
 using Distributions
-using JuliaBUGS: BUGSModel
+using JuliaBUGS: BUGSModel, model_parameters
 using AbstractPPL: VarName
 
 @testset "Link Prior Validation" begin
@@ -58,6 +58,63 @@ end
     end
 end
 
+
+@testset "Building Parameter Map" begin
+    m1 = compile((@bugs begin
+        phi ~ Normal(0, 1)
+        mu1 ~ Normal(phi, 1)
+    end), NamedTuple())
+
+    m2 = compile((@bugs begin
+        sigma2 ~ Gamma(1, 1)
+        theta ~ Normal(0, 2)
+        mu1 ~ Normal(theta, sigma2)
+    end), NamedTuple())
+
+    m3 = compile((@bugs begin
+        eta ~ Normal(0, 5)
+    end), NamedTuple())
+
+    @testset "Multi-submodel alignment and parameter ordering" begin
+        links = [VarName{:phi}(), VarName{:theta}()]
+        pm = MM.build_param_map([m1, m2], links)
+
+        @test pm isa MM.ParameterMap{2}
+        @test pm.dimension == 4
+
+        # Check exact variable names preserved in model_parameters order
+        @test pm.names == (
+            collect(VarName, model_parameters(m1)),
+            collect(VarName, model_parameters(m2)),
+        )
+
+        # Link parameters must both map to global index 1 regardless of local position,
+        # and identically named local parameters (`mu1`) must receive distinct indices
+        for (names, idxs, link) in zip(pm.names, pm.indices, links)
+            link_pos = findfirst(==(link), names)
+            @test idxs[link_pos] == 1
+        end
+        
+        @test pm.indices[1] == [1, 2]
+        @test pm.indices[2] == [1, 3, 4]
+    end
+
+    @testset "Single submodel" begin
+        pm = MM.build_param_map([m1], [VarName{:phi}()])
+        @test pm isa MM.ParameterMap{1}
+        @test pm.dimension == 2
+        @test pm.indices[1] == [1, 2]
+    end
+
+    @testset "Submodel with no local parameters (3 submodels)" begin
+        links = [VarName{:phi}(), VarName{:theta}(), VarName{:eta}()]
+        pm = MM.build_param_map([m1, m2, m3], links)
+
+        @test pm isa MM.ParameterMap{3}
+        @test pm.dimension == 4
+        @test pm.indices[3] == [1]
+    end
+end
 
 @testset "Melding Validation" begin
     @testset "No submodels" begin
