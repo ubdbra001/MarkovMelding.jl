@@ -274,4 +274,112 @@ end
         @test :sigma in names(chain, :parameters)
         @test range(chain) == 11:2:109
     end
+
+    @testset "Analytical recovery (Conjugate Normal-Normal)" begin
+        priors = (
+            (mu0 = -1.5, sigma0 = 0.5),
+            (mu0 =  2.5, sigma0 = 2.0),
+        )
+        prior_precs = [1.0 / p.sigma0^2 for p in priors]
+        link_vars = fill(:phi, length(priors))
+
+        n_samples = 3000
+        discard_initial = 500
+
+        function sample_phi(rng, melded, proposal_var)
+            sampler = AdvancedMH.RWMH(MvNormal(zeros(1), proposal_var * I))
+            draws = AbstractMCMC.sample(
+                rng, melded, sampler, n_samples; discard_initial, progress = false
+            )
+            return [d.params[VarName{:phi}()] for d in draws]
+        end
+
+        @testset "With data (Posterior recovery)" begin
+            submodel_def = @bugs begin
+                phi ~ Normal(mu0, sigma0)
+                for i in 1:N
+                    y[i] ~ Normal(phi, 1.0)
+                end
+            end
+
+            phi_true = 1.5
+            n_obs = 20
+            atol = 0.04   # ≈ 6.5 × MCSE for n_obs = 20, n_samples = 3000
+
+            dgp_rng = MersenneTwister(301)
+            datasets = [rand(dgp_rng, Normal(phi_true, 1.0), n_obs) for _ in priors]
+            data_sum = sum(sum, datasets)
+            lik_prec = length(priors) * n_obs
+
+            submodels = [
+                compile(submodel_def, (; p.mu0, p.sigma0, N = n_obs, y))
+                for (p, y) in zip(priors, datasets)
+            ]
+
+            @testset "Product of Experts" begin
+                post_var = 1.0 / (sum(prior_precs) + lik_prec)
+                post_std = sqrt(post_var)
+                post_mean = post_var * (
+                    sum(p.mu0 * tau for (p, tau) in zip(priors, prior_precs)) + data_sum
+                )
+
+                melded = meld(submodels, link_vars, ProductOfExperts())
+                phi_samples = sample_phi(MersenneTwister(401), melded, 0.1)
+
+                @test isapprox(mean(phi_samples), post_mean; atol)
+                @test isapprox(std(phi_samples), post_std; atol)
+                @test isapprox(mean(phi_samples), phi_true; atol = 3 * post_std)
+            end
+
+            @testset "Dictatorial prior $dict_idx: mu = $(p.mu0), sigma = $(p.sigma0)" for (dict_idx, p) in enumerate(priors)
+                prior_prec = prior_precs[dict_idx]
+                post_var = 1.0 / (prior_prec + lik_prec)
+                post_std = sqrt(post_var)
+                post_mean = post_var * (p.mu0 * prior_prec + data_sum)
+
+                melded = meld(submodels, link_vars, Dictatorial(dict_idx))
+                phi_samples = sample_phi(MersenneTwister(410 + dict_idx), melded, 0.1)
+
+                @test isapprox(mean(phi_samples), post_mean; atol)
+                @test isapprox(std(phi_samples), post_std; atol)
+                @test isapprox(mean(phi_samples), phi_true; atol = 3 * post_std)
+            end
+        end
+
+        @testset "Without data (Pooled prior recovery)" begin
+            prior_def = @bugs begin
+                phi ~ Normal(mu0, sigma0)
+            end
+
+            submodels = [
+                compile(prior_def, (; p.mu0, p.sigma0))
+                for p in priors
+            ]
+
+            @testset "Product of Experts" begin
+                pool_var = 1.0 / sum(prior_precs)
+                pool_std = sqrt(pool_var)
+                pool_mean = pool_var * sum(p.mu0 * tau for (p, tau) in zip(priors, prior_precs))
+                atol = 0.25 * pool_std   # ≈ 6.5 × MCSE for n_samples = 3000
+
+                melded = meld(submodels, link_vars, ProductOfExperts())
+                phi_samples = sample_phi(MersenneTwister(501), melded, pool_std)
+
+                @test isapprox(mean(phi_samples), pool_mean; atol)
+                @test isapprox(std(phi_samples), pool_std; atol)
+            end
+
+            @testset "Dictatorial prior $dict_idx: mu = $(p.mu0), sigma = $(p.sigma0)" for (dict_idx, p) in enumerate(priors)
+                pool_mean = p.mu0
+                pool_std = p.sigma0
+                atol = 0.25 * pool_std
+
+                melded = meld(submodels, link_vars, Dictatorial(dict_idx))
+                phi_samples = sample_phi(MersenneTwister(510 + dict_idx), melded, pool_std)
+
+                @test isapprox(mean(phi_samples), pool_mean; atol)
+                @test isapprox(std(phi_samples), pool_std; atol)
+            end
+        end
+    end
 end
