@@ -1,6 +1,24 @@
-using MarkovMelding
 using Test
+using JuliaBUGS
+using Distributions
+
+using MarkovMelding
+import MarkovMelding as MM
+
+include("fixtures.jl")
 
 @testset "MarkovMelding.jl" begin
-    # Write your tests here.
+
+    @testset "Types tests" begin
+        include("types.jl")
+    end
+
+    @testset "Validation and Melding tests" begin
+        include("meld.jl")
+    end
+  
+    @testset "Inference tests" begin
+        include("inference.jl")
+    end
+
 end
