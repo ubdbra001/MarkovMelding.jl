@@ -25,7 +25,7 @@ using AbstractPPL: VarName
 using MetaGraphsNext: inneighbor_labels
 
 export meld, MeldedModel
-export AbstractPooling, ProductOfExperts, Dictatorial
+export AbstractPooling, ProductOfExperts, Dictatorial, LogPooling
 
 include("types.jl")
 include("meld.jl")

@@ -44,6 +44,15 @@ function adjust_prior_logdensity(p::Dictatorial, priors, phi_val)
     return adj
 end
 
+"""
+    adjust_prior_logdensity(p::LogPooling, priors, phi_val)
+
+Logarithmic pooling adjustment to logdensity probability for a sample.
+"""
+function adjust_prior_logdensity(p::LogPooling, priors, phi_val)
+    return 0
+end
+
 # Set the total count of unique parameters across all submodels
 LogDensityProblems.dimension(melded::MeldedModel) = melded.param_map.dimension
 

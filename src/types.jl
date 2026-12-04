@@ -29,6 +29,15 @@ struct Dictatorial <: AbstractPooling
     end
 end
 
+"""
+    LogPooling()
+
+Logarithmic pooling
+"""
+struct LogPooling <: AbstractPooling
+    weights::Vector{Float64}
+end
+
 """ SharedLink
 
 Holds details of link parameters

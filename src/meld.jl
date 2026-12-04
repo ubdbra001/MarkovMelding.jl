@@ -102,6 +102,11 @@ function validate_pooling(pooling::Dictatorial, M::Integer)
     return nothing
 end
 
+function validate_pooling(pooling::LogPooling, M::Integer)
+    # length(pooling.weights) != M || throw()
+    return nothing
+end
+
 """
     build_param_map(submodels::AbstractVector{<:BUGSModel}, links::AbstractVector{<:VarName}) -> ParameterMap
 
