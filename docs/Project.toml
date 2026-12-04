@@ -1,0 +1,3 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+MarkovMelding = "95e37c06-04dd-4876-b8fb-367bd24b4dc3"
