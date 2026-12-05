@@ -139,6 +139,13 @@ end
         @test mm.pooling == Dictatorial(1)
     end
     
+    @testset "Valid melding with LogPooling" begin
+        mm = meld([M_NORM_1, M_NORM_2], [:phi, :theta], LogPooling([0.2, 0.8]))
+        @test mm isa MeldedModel
+        @test mm.pooling isa LogPooling
+        @test mm.pooling.weights == [0.2, 0.8]
+    end
+
     @testset "Valid melding with multi param model" begin
         mm = meld([M_NORM_1, M_MULTI_PARAM], [:phi, :theta], ProductOfExperts())
         @test mm isa MeldedModel
