@@ -1,13 +1,15 @@
-@testset "Dictatorial Bounds" begin
+@testset "Dictatorial Pooling" begin
     @testset "Lower Bounds - Dictator: $d" for (d) in [-1, 0]
         @test_throws ArgumentError Dictatorial(d)
     end
+
     @testset "Upper Bounds" begin
         @test_throws ArgumentError MM.validate_pooling(Dictatorial(3), 2)
     end
-
-    @test MM.validate_pooling(Dictatorial(1), 2) === nothing
-    @test MM.validate_pooling(Dictatorial(2), 2) === nothing
+    
+    @testset "Valid construction - Dictator: $d)" for (d) in [1, 2] 
+        @test MM.validate_pooling(Dictatorial(d), 2) === nothing
+    end
 end
 
 @testset "Logarithmic Pooling" begin
