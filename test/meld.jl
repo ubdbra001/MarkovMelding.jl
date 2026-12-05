@@ -161,4 +161,17 @@ end
         @test_throws ArgumentError meld([M_NORM_1, M_INVALID_NODES], [:phi, bad_link], ProductOfExperts())
     end
 
+    @testset "Mismatches between models and pooling arguments" begin
+        submodels = [M_NORM_1, M_NORM_2]
+        links = [:phi, :theta]
+
+        @testset "Dictatorial" begin
+            @test_throws ArgumentError meld(submodels, links, Dictatorial(3))
+        end
+        
+        @testset "LogPooling" begin
+            @test_throws ArgumentError meld(submodels, links, LogPooling([1/3, 1/3, 1/3]))
+            @test_throws ArgumentError meld(submodels, links, LogPooling([1]))
+        end
+    end
 end
