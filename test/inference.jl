@@ -34,6 +34,19 @@ const MELDED_CONSTRAINED = meld(
     ProductOfExperts(),
 )
 
+const MELDED_LOG_POOL = meld(
+    [M_NORM_1, M_NORM_2, M_MULTI_PARAM],
+    [:phi, :theta, :theta],
+    LogPooling([0.2, 0.3, 0.5]),
+)
+
+const MELDED_CONSTRAINED_LOG_POOL = meld(
+    [M_GAMMA, M_MULTI_PARAM],
+    [:phi, :sigma],
+    LogPooling([0.3, 0.7]),
+)
+
+
 @testset "Helper tests" begin
     
     @testset "Extract submodel param tests" begin
