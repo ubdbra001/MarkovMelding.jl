@@ -344,6 +344,55 @@ end
 
     end
 
+    @testset "LogPooling" begin
+        @testset "Unconstrained (normalized & unnormalized)" begin
+            theta = [0.6, -0.4, 0.2, 1.1]
+            phi_val, logjac = Bijectors.with_logabsdet_jacobian(
+                MELDED_LOG_POOL.link.inv_b, theta[1]
+            )
+            sub_thetas = MM.extract_submodel_params(MELDED_LOG_POOL, theta)
+            base_lp =
+                sum(LogDensityProblems.logdensity.(MELDED_LOG_POOL.submodels, sub_thetas)) -
+                2 * logjac
+
+            expected_lp = base_lp + sum(
+                (w - 1.0) * Distributions.logpdf(p, phi_val)
+                for (w, p) in zip(MELDED_LOG_POOL.pooling.weights, MELDED_LOG_POOL.link.priors)
+            )
+            @test LogDensityProblems.logdensity(MELDED_LOG_POOL, theta) ≈ expected_lp
+        end
+
+        @testset "Constrained (non-zero log-Jacobian & non-first link)" begin
+            theta = [0.2, 0.8, -0.5]
+            phi_val, logjac = Bijectors.with_logabsdet_jacobian(
+                MELDED_CONSTRAINED_LOG_POOL.link.inv_b, theta[1]
+            )
+            @test logjac != 0.0
+
+            s1, s2 = MM.extract_submodel_params(MELDED_CONSTRAINED_LOG_POOL, theta)
+            expected_lp =
+                LogDensityProblems.logdensity(MELDED_CONSTRAINED_LOG_POOL.submodels[1], s1) +
+                LogDensityProblems.logdensity(MELDED_CONSTRAINED_LOG_POOL.submodels[2], s2) -
+                logjac +
+                sum(
+                    (w - 1.0) * Distributions.logpdf(p, phi_val)
+                    for (w, p) in zip(
+                        MELDED_CONSTRAINED_LOG_POOL.pooling.weights,
+                        MELDED_CONSTRAINED_LOG_POOL.link.priors,
+                    )
+                )
+            @test LogDensityProblems.logdensity(MELDED_CONSTRAINED_LOG_POOL, theta) ≈ expected_lp
+        end
+
+        @testset "Out-of-support boundary (w == 1.0 avoids NaN)" begin
+            pooling = @test_logs (:warn, r"do not sum to 1\.0") LogPooling([1.0, 0.5])
+            melded_boundary = meld([M_GAMMA, M_MULTI_PARAM], [:phi, :sigma], pooling)
+            lp = LogDensityProblems.logdensity(melded_boundary, [-1000.0, 0.8, -0.5])
+            @test lp == -Inf
+            @test !isnan(lp)
+        end
+    end
+
     @testset "logdensity numerical boundaries" begin
         # Truncated or empty parameter vectors
         @test_throws BoundsError LogDensityProblems.logdensity(MELDED_POE, [0.1, 0.2])
