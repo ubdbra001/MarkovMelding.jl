@@ -393,6 +393,39 @@ end
         end
     end
 
+    @testset "Cross-pooling identities" begin
+        @testset "All-ones LogPooling matches ProductOfExperts" begin
+            pooling = @test_logs (:warn, r"do not sum to 1\.0") LogPooling(ones(2))
+
+            # Unconstrained link (zero log-Jacobian)
+            theta_unc = [0.4, -1.2, 0.3]
+            melded_log_poe = meld([M_NORM_1, M_MULTI_PARAM], [:phi, :theta], pooling)
+            @test LogDensityProblems.logdensity(melded_log_poe, theta_unc) ≈
+                  LogDensityProblems.logdensity(MELDED_POE, theta_unc)
+
+            # Constrained link (non-zero log-Jacobian & non-first link)
+            theta_con = [0.2, 0.8, -0.5]
+            melded_log_con = meld([M_GAMMA, M_MULTI_PARAM], [:phi, :sigma], pooling)
+            @test LogDensityProblems.logdensity(melded_log_con, theta_con) ≈
+                  LogDensityProblems.logdensity(MELDED_CONSTRAINED, theta_con)
+        end
+
+        @testset "One-hot LogPooling matches Dictatorial($k)" for (k, melded_dict) in [
+            (1, MELDED_DICT_1),
+            (2, MELDED_DICT_2)
+        ]
+            theta = [0.6, -0.4, 0.2, 1.1]
+            one_hot = [i == k ? 1.0 : 0.0 for i in 1:3]
+            melded_log_dict = meld(
+                [M_NORM_1, M_NORM_2, M_MULTI_PARAM],
+                [:phi, :theta, :theta],
+                LogPooling(one_hot),
+            )
+            @test LogDensityProblems.logdensity(melded_log_dict, theta) ≈
+                LogDensityProblems.logdensity(melded_dict, theta)
+        end
+    end
+
     @testset "logdensity numerical boundaries" begin
         # Truncated or empty parameter vectors
         @test_throws BoundsError LogDensityProblems.logdensity(MELDED_POE, [0.1, 0.2])
