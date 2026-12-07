@@ -237,6 +237,7 @@ const MELDED_CONSTRAINED = meld(
 end
 
 @testset "LogDensityProblems interface & logdensity" begin
+
     @testset "Interface traits" begin
         for melded in (MELDED_POE, MELDED_DICT_1, MELDED_DICT_2, MELDED_CONSTRAINED)
             @test LogDensityProblems.dimension(melded) == melded.param_map.dimension
@@ -245,67 +246,82 @@ end
         end
     end
 
-    @testset "Unconstrained PoE (zero log-Jacobian)" begin
-        # MELDED_POE: [M_NORM_1, M_MULTI_PARAM], dimension = 3
-        theta = [0.4, -1.2, 0.3]
-        s1, s2 = MM.extract_submodel_params(MELDED_POE, theta)
+    @testset "Product of Experts" begin
+        
+        @testset "Unconstrained (zero log-Jacobian)" begin
+            # MELDED_POE: [M_NORM_1, M_MULTI_PARAM], dimension = 3
+            theta = [0.4, -1.2, 0.3]
+            s1, s2 = MM.extract_submodel_params(MELDED_POE, theta)
 
-        # For (-Inf, Inf) links, inv_b is identity so logjac == 0 and PoE adjustment == 0
-        expected_lp =
-            LogDensityProblems.logdensity(MELDED_POE.submodels[1], s1) +
-            LogDensityProblems.logdensity(MELDED_POE.submodels[2], s2)
+            # For (-Inf, Inf) links, inv_b is identity so logjac == 0 and PoE adjustment == 0
+            expected_lp =
+                LogDensityProblems.logdensity(MELDED_POE.submodels[1], s1) +
+                LogDensityProblems.logdensity(MELDED_POE.submodels[2], s2)
 
-        actual_lp = LogDensityProblems.logdensity(MELDED_POE, theta)
-        @test actual_lp ≈ expected_lp
+            actual_lp = LogDensityProblems.logdensity(MELDED_POE, theta)
+            @test actual_lp ≈ expected_lp
+            
+        end
+
+        @testset "Constrained (non-zero log-Jacobian & non-first link)" begin
+            # Tests that -(M - 1) * logjac is subtracted AND that sigma at index 3 of M_MULTI_PARAM
+            # receives the transformed link value properly inside submodel logdensity
+            theta = [0.2, 0.8, -0.5]
+            phi_val, logjac = Bijectors.with_logabsdet_jacobian(
+                MELDED_CONSTRAINED.link.inv_b, theta[1]
+            )
+            @test logjac != 0.0
+    
+            s1, s2 = MM.extract_submodel_params(MELDED_CONSTRAINED, theta)
+            expected_lp =
+                LogDensityProblems.logdensity(MELDED_CONSTRAINED.submodels[1], s1) +
+                LogDensityProblems.logdensity(MELDED_CONSTRAINED.submodels[2], s2) -
+                logjac
+    
+            actual_lp = LogDensityProblems.logdensity(MELDED_CONSTRAINED, theta)
+            @test actual_lp ≈ expected_lp
+        end
     end
 
-    @testset "Constrained PoE (non-zero log-Jacobian & non-first link)" begin
-        # MELDED_CONSTRAINED: [M_GAMMA (phi ~ Gamma), M_MULTI_PARAM (sigma ~ Exponential)]
-        # Tests that -(M - 1) * logjac is subtracted AND that sigma at index 3 of M_MULTI_PARAM
-        # receives the transformed link value properly inside submodel logdensity
-        theta = [0.2, 0.8, -0.5]
-        phi_val, logjac = Bijectors.with_logabsdet_jacobian(
-            MELDED_CONSTRAINED.link.inv_b, theta[1]
-        )
-        @test logjac != 0.0
-
-        s1, s2 = MM.extract_submodel_params(MELDED_CONSTRAINED, theta)
-        expected_lp =
-            LogDensityProblems.logdensity(MELDED_CONSTRAINED.submodels[1], s1) +
-            LogDensityProblems.logdensity(MELDED_CONSTRAINED.submodels[2], s2) -
-            logjac
-
-        actual_lp = LogDensityProblems.logdensity(MELDED_CONSTRAINED, theta)
-        @test actual_lp ≈ expected_lp
-    end
-
-    @testset "Dictatorial logdensity & dictator-swap invariant" begin
-        # MELDED_DICT_1 & MELDED_DICT_2: [M_NORM_1, M_NORM_2, M_MULTI_PARAM], dimension = 4
+    @testset "Dictatorial" begin
         theta = [0.6, -0.4, 0.2, 1.1]
-        phi_val, logjac = Bijectors.with_logabsdet_jacobian(
-            MELDED_DICT_1.link.inv_b, theta[1]
-        )
-        sub_thetas = MM.extract_submodel_params(MELDED_DICT_1, theta)
-        base_lp =
-            sum(LogDensityProblems.logdensity.(MELDED_DICT_1.submodels, sub_thetas)) -
-            2 * logjac
 
-        # 1. Analytical verification for Dictatorial(1)
-        expected_dict1 =
-            base_lp -
-            Distributions.logpdf(MELDED_DICT_1.link.priors[2], phi_val) -
-            Distributions.logpdf(MELDED_DICT_1.link.priors[3], phi_val)
-        @test LogDensityProblems.logdensity(MELDED_DICT_1, theta) ≈ expected_dict1
+        @testset "Non-dictator prior cancellation (Dictatorial($dict_idx))" for (dict_idx, melded) in [
+            (1, MELDED_DICT_1),
+            (2, MELDED_DICT_2),
+        ]
+            phi_val, logjac = Bijectors.with_logabsdet_jacobian(
+                melded.link.inv_b, theta[1]
+            )
+            sub_thetas = MM.extract_submodel_params(melded, theta)
+            priors = melded.link.priors
 
-        # 2. Algebraic invariant: swapping dictator from 1 to 2 shifts logdensity by
-        #    logpdf(prior_1, phi_val) - logpdf(prior_2, phi_val)
-        diff =
-            LogDensityProblems.logdensity(MELDED_DICT_1, theta) -
-            LogDensityProblems.logdensity(MELDED_DICT_2, theta)
-        expected_diff =
-            Distributions.logpdf(MELDED_DICT_1.link.priors[1], phi_val) -
-            Distributions.logpdf(MELDED_DICT_1.link.priors[2], phi_val)
-        @test diff ≈ expected_diff
+            submodel_lp = sum(LogDensityProblems.logdensity.(melded.submodels, sub_thetas))
+            base_lp = submodel_lp - 2 * logjac
+            
+            dropped_priors_lp = sum(
+                Distributions.logpdf(priors[i], phi_val)
+                for i in eachindex(priors) if i != dict_idx
+            )
+
+            expected_dict = base_lp - dropped_priors_lp
+            @test LogDensityProblems.logdensity(melded, theta) ≈ expected_dict
+        end
+
+        @testset "Switching dictator shifts logdensity by log-prior difference" begin
+            phi_val, _ = Bijectors.with_logabsdet_jacobian(
+                MELDED_DICT_1.link.inv_b, theta[1]
+            )
+            
+            diff =
+                LogDensityProblems.logdensity(MELDED_DICT_1, theta) -
+                LogDensityProblems.logdensity(MELDED_DICT_2, theta)
+            expected_diff =
+                Distributions.logpdf(MELDED_DICT_1.link.priors[1], phi_val) -
+                Distributions.logpdf(MELDED_DICT_1.link.priors[2], phi_val)
+            @test diff ≈ expected_diff
+        end
+
     end
 
     @testset "logdensity numerical boundaries" begin
