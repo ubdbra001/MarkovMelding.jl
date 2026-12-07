@@ -198,9 +198,39 @@ const MELDED_CONSTRAINED = meld(
         end
         
         @testset "Cross-pooling identities" begin
-            single_prior = (Normal(0.0, 1.0),)
-            for p in (ProductOfExperts(), Dictatorial(1), LogPooling([1.0]))
-                @test MM.adjust_prior_logdensity(p, single_prior, unconstrained.phi) == 0.0
+
+            @testset "Single-prior tuple always yields 0.0 adjustment - $type" for (type, pooling) in [
+                ("ProductOfExperts", ProductOfExperts()),
+                ("Dictatorial", Dictatorial(1)),
+                ("LogPooling", LogPooling([1.0])),
+            ]
+                single_prior = (Normal(0.0, 1.0),)
+                @test MM.adjust_prior_logdensity(pooling, single_prior, unconstrained.phi) == 0.0
+            end
+
+            @testset "All-ones LogPooling matches ProductOfExperts" begin
+                # In support
+                lp_ones_unc = @test_logs (:warn, r"do not sum to 1\.0") LogPooling(
+                    ones(length(unconstrained.priors))
+                )
+                @test MM.adjust_prior_logdensity(
+                    lp_ones_unc, unconstrained.priors, unconstrained.phi
+                ) == MM.adjust_prior_logdensity(ProductOfExperts(), unconstrained.priors, unconstrained.phi)
+                
+                # Out of support
+                lp_ones_con = @test_logs (:warn, r"do not sum to 1\.0") LogPooling(
+                    ones(length(constrained.priors))
+                )
+                @test MM.adjust_prior_logdensity(
+                    lp_ones_con, constrained.priors, -1.0
+                ) == MM.adjust_prior_logdensity(ProductOfExperts(), constrained.priors, -1.0)
+            end
+
+            @testset "One-hot weighted LogPooling matches Dictatorial($k)" for k in eachindex(unconstrained.priors)
+                one_hot = [i == k ? 1.0 : 0.0 for i in eachindex(unconstrained.priors)]
+                @test MM.adjust_prior_logdensity(
+                    LogPooling(one_hot), unconstrained.priors, unconstrained.phi
+                ) ≈ MM.adjust_prior_logdensity(Dictatorial(k), unconstrained.priors, unconstrained.phi)
             end
         end
     end
