@@ -252,7 +252,14 @@ end
 @testset "LogDensityProblems interface & logdensity" begin
 
     @testset "Interface traits" begin
-        for melded in (MELDED_POE, MELDED_DICT_1, MELDED_DICT_2, MELDED_CONSTRAINED)
+        for melded in (
+            MELDED_POE,
+            MELDED_DICT_1,
+            MELDED_DICT_2,
+            MELDED_CONSTRAINED,
+            MELDED_LOG_POOL,
+            MELDED_CONSTRAINED_LOG_POOL,
+        )
             @test LogDensityProblems.dimension(melded) == melded.param_map.dimension
             @test LogDensityProblems.capabilities(typeof(melded)) ==
                   LogDensityProblems.LogDensityOrder{0}()
