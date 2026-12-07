@@ -78,60 +78,78 @@ const MELDED_CONSTRAINED = meld(
     end
 
     @testset "Adjust prior logdensity tests" begin
-        priors_unconstrained = (Normal(0.0, 1.0), Logistic(2.0, 1.0), Normal(0.0, 2.0))
-        priors_constrained = (Gamma(2.0, 1.0), Exponential(1.0))
+        constrained = (
+            priors = (Gamma(2.0, 1.0), Exponential(1.0), Beta(2.0, 5.0)),
+            phi = 0.6
+        )
 
-        @testset "PoE pooling adjustments" begin
+        unconstrained = (
+            priors = (Normal(0.0, 1.0), Logistic(2.0, 1.0), Normal(0.0, 2.0)),
+            phi = 0.75
+        )
+
+        discrete = (
+            priors = (Poisson(3.0), Binomial(10, 0.4)),
+            phi = 4
+        )
+
+        @testset "ProductOfExperts - $name" for (name, priors, phi) in [
+                ("unconstrained", unconstrained...),
+                ("constrained", constrained...),
+                ("empty", (), 0.0),
+                ("outside prior support", constrained.priors, -1.0)
+            ]
+            
             poe = ProductOfExperts()
-
-            # Always 0.0 regardless of priors, phi value, or number of submodels
-            @test MM.adjust_prior_logdensity(poe, priors_unconstrained, 0.5) === 0.0
-            @test MM.adjust_prior_logdensity(poe, priors_constrained, 1.2) === 0.0
-            @test MM.adjust_prior_logdensity(poe, (), 0.0) === 0.0
-            # Even outside prior support, PoE performs no prior adjustment
-            @test MM.adjust_prior_logdensity(poe, priors_constrained, -1.0) === 0.0
+            @test MM.adjust_prior_logdensity(poe, priors, phi) === 0.0
         end
 
-        @testset "Dictatorial pooling adjustments" begin
-            phi_val = 0.75
-
-            # Dictator = 1 (first submodel): subtracts logpdf of priors 2 and 3
+        @testset "Dictatorial" begin
+            
             expected_1 = -(
-                Distributions.logpdf(priors_unconstrained[2], phi_val) +
-                Distributions.logpdf(priors_unconstrained[3], phi_val)
+                Distributions.logpdf(unconstrained.priors[2], unconstrained.phi) +
+                Distributions.logpdf(unconstrained.priors[3], unconstrained.phi)
             )
 
-            @test (@inferred MM.adjust_prior_logdensity(
-                Dictatorial(1), priors_unconstrained, phi_val
-            )) ≈ expected_1
-
-            # Dictator = 2 (middle submodel): subtracts logpdf of priors 1 and 3
             expected_2 = -(
-                Distributions.logpdf(priors_unconstrained[1], phi_val) +
-                Distributions.logpdf(priors_unconstrained[3], phi_val)
+                Distributions.logpdf(unconstrained.priors[1], unconstrained.phi) +
+                Distributions.logpdf(unconstrained.priors[3], unconstrained.phi)
             )
-            @test MM.adjust_prior_logdensity(
-                Dictatorial(2), priors_unconstrained, phi_val
-            ) ≈ expected_2
 
-            # Dictator = 3 (last submodel): subtracts logpdf of priors 1 and 2
             expected_3 = -(
-                Distributions.logpdf(priors_unconstrained[1], phi_val) +
-                Distributions.logpdf(priors_unconstrained[2], phi_val)
+                Distributions.logpdf(unconstrained.priors[1], unconstrained.phi) +
+                Distributions.logpdf(unconstrained.priors[2], unconstrained.phi)
             )
-            @test MM.adjust_prior_logdensity(
-                Dictatorial(3), priors_unconstrained, phi_val
-            ) ≈ expected_3
 
-            # Constrained priors (Gamma + Exponential)
-            @test MM.adjust_prior_logdensity(
-                Dictatorial(1), priors_constrained, 1.5
-            ) ≈ -Distributions.logpdf(priors_constrained[2], 1.5)
+            # Unconstrained Priors
+            @testset "Unconstrained Priors - Dictator $dict_idx" for (dict_idx, expected) in [
+                (1, expected_1),
+                (2, expected_2),
+                (3, expected_3),
 
-            # Single-prior tuple with Dictatorial(1): loop skips index 1, adjustment is 0.0
-            @test MM.adjust_prior_logdensity(
-                Dictatorial(1), (Normal(0, 1),), 0.5
-            ) === 0.0
+            ]
+                @test (@inferred MM.adjust_prior_logdensity(
+                    Dictatorial(dict_idx), unconstrained.priors, unconstrained.phi
+                )) ≈ expected
+
+            end
+
+            @testset "Constrained priors" begin               
+                expected_con = -(
+                    Distributions.logpdf(constrained.priors[2], constrained.phi) +
+                    Distributions.logpdf(constrained.priors[3], constrained.phi)
+                )
+                @test (@inferred MM.adjust_prior_logdensity(
+                    Dictatorial(1), constrained.priors, constrained.phi
+                )) ≈ expected_con
+            end
+        end
+
+        @testset "Cross-pooling identities" begin
+            single_prior = (Normal(0.0, 1.0),)
+            for p in (ProductOfExperts(), Dictatorial(1), LogPooling([1.0]))
+                @test MM.adjust_prior_logdensity(p, single_prior, unconstrained.phi) == 0.0
+            end
         end
     end
 end
