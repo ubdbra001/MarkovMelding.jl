@@ -1,6 +1,7 @@
 using Test
 using JuliaBUGS
 using Distributions
+using AbstractPPL: VarName
 
 using MarkovMelding
 import MarkovMelding as MM
