@@ -48,9 +48,17 @@ end
     adjust_prior_logdensity(p::LogPooling, priors, phi_val)
 
 Logarithmic pooling adjustment to logdensity probability for a sample.
+In this case `(weight - 1.0)` times each prior's logdensity is added to replace the
+unweighted submodel priors with the weighted geometric average.
 """
 function adjust_prior_logdensity(p::LogPooling, priors, phi_val)
-    return 0
+    adj = 0.0
+    for (weight, prior) in zip(p.weights, priors)
+        # Skip weight == 1.0: avoids 0.0 * -Inf = NaN outside prior support and saves a logpdf call at other times
+        weight == 1.0 && continue
+        adj += (weight - 1.0) * Distributions.logpdf(prior, phi_val)
+    end
+    return adj
 end
 
 # Set the total count of unique parameters across all submodels
