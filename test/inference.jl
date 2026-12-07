@@ -145,6 +145,58 @@ const MELDED_CONSTRAINED = meld(
             end
         end
 
+        @testset "LogPooling" begin
+            @testset "Unconstrained priors - $type weights" for (type, weights) in [
+                ("normalised", [0.2, 0.3, 0.5])
+                ("unnormalised", [0.4, 0.6, 1.2])
+
+            ]
+                pooling = if type == "normalised"
+                    LogPooling(weights)
+                else
+                    @test_logs (:warn, r"sum"i) LogPooling(weights)
+                end
+
+                expected_norm = sum(
+                    (w - 1.0) * Distributions.logpdf(p, unconstrained.phi)
+                    for (w, p) in zip(weights, unconstrained.priors)
+                )
+                @test (@inferred MM.adjust_prior_logdensity(
+                    pooling, unconstrained.priors, unconstrained.phi
+                )) ≈ expected_norm
+            end
+
+            @testset "Constrained priors" begin
+                weights = [0.2, 0.5, 0.3]
+                expected_con = sum(
+                    (w - 1.0) * Distributions.logpdf(p, constrained.phi)
+                    for (w, p) in zip(weights, constrained.priors)
+                )
+                @test MM.adjust_prior_logdensity(
+                    LogPooling(weights), constrained.priors, constrained.phi
+                ) ≈ expected_con
+            end
+
+            @testset "Discrete priors" begin
+                w_disc = [0.25, 0.75]
+                expected_disc = sum(
+                    (w - 1.0) * Distributions.logpdf(p, discrete.phi)
+                    for (w, p) in zip(w_disc, discrete.priors)
+                )
+                @test (@inferred MM.adjust_prior_logdensity(
+                    LogPooling(w_disc), discrete.priors, discrete.phi
+                )) ≈ expected_disc
+            end
+
+            @testset "Out-of-support guard" begin
+                # w == 1.0 skips logpdf(-1.0) == -Inf to avoid 0.0 * -Inf = NaN
+                pooling = @test_logs (:warn, r"do not sum to 1\.0") LogPooling([1.0, 0.5, 1.0])
+                adj_out = MM.adjust_prior_logdensity(pooling, constrained.priors, -1.0)
+                @test !isnan(adj_out)
+                @test adj_out == Inf
+            end
+        end
+        
         @testset "Cross-pooling identities" begin
             single_prior = (Normal(0.0, 1.0),)
             for p in (ProductOfExperts(), Dictatorial(1), LogPooling([1.0]))
