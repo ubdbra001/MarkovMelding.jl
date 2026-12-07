@@ -6,45 +6,23 @@ using Random
 using LinearAlgebra
 using MCMCChains
 
-# 1. Unconstrained (-Inf, Inf) 2-model meld (dimension = 3: shared link + mu_local, sigma)
-const MELDED_POE = meld(
-    [M_NORM_1, M_MULTI_PARAM],
-    [:phi, :theta],
-    ProductOfExperts(),
-)
+# 1. Unconstrained (-Inf, Inf) 2-model meld
+#    M_NORM_1(phi ~ Normal) + M_MULTI_PARAM(theta ~ Normal, mu_local ~ Normal, sigma ~ Exponential)
+#    Global theta (dim = 3): [phi/theta, mu_local, sigma]
+const MELDED_POE = meld([M_NORM_1, M_MULTI_PARAM], [:phi, :theta], ProductOfExperts())
 
-# 2. Dictatorial pooling fixtures (using 3 submodels lets you test first, middle, and last dictator)
-const MELDED_DICT_1 = meld(
-    [M_NORM_1, M_NORM_2, M_MULTI_PARAM],
-    [:phi, :theta, :theta],
-    Dictatorial(1),
-)
+# 2. Unconstrained (-Inf, Inf) 3-model melds
+#    M_NORM_1(phi ~ Normal) + M_NORM_2(theta ~ Normal, ...) + M_MULTI_PARAM(theta ~ Normal, mu_local ~ Normal, sigma ~ Exponential)
+#    Global theta (dim = 4): [phi/theta, ...local params...]
+const MELDED_DICT_1   = meld([M_NORM_1, M_NORM_2, M_MULTI_PARAM], [:phi, :theta, :theta], Dictatorial(1))
+const MELDED_DICT_2   = meld([M_NORM_1, M_NORM_2, M_MULTI_PARAM], [:phi, :theta, :theta], Dictatorial(2))
+const MELDED_LOG_POOL = meld([M_NORM_1, M_NORM_2, M_MULTI_PARAM], [:phi, :theta, :theta], LogPooling([0.2, 0.3, 0.5]))
 
-const MELDED_DICT_2 = meld(
-    [M_NORM_1, M_NORM_2, M_MULTI_PARAM],
-    [:phi, :theta, :theta],
-    Dictatorial(2),
-)
-
-# 3. Constrained (0, Inf) meld with non-first link placement
-# `M_GAMMA` links on `phi ~ Gamma(2, 1)` (pos 1) and `M_MULTI_PARAM` links on `sigma ~ Exponential(1.0)` (pos 3)
-const MELDED_CONSTRAINED = meld(
-    [M_GAMMA, M_MULTI_PARAM],
-    [:phi, :sigma],
-    ProductOfExperts(),
-)
-
-const MELDED_LOG_POOL = meld(
-    [M_NORM_1, M_NORM_2, M_MULTI_PARAM],
-    [:phi, :theta, :theta],
-    LogPooling([0.2, 0.3, 0.5]),
-)
-
-const MELDED_CONSTRAINED_LOG_POOL = meld(
-    [M_GAMMA, M_MULTI_PARAM],
-    [:phi, :sigma],
-    LogPooling([0.3, 0.7]),
-)
+# 3. Constrained (0, Inf) 2-model melds with non-first link placement
+#    M_GAMMA(phi ~ Gamma(2, 1)) + M_MULTI_PARAM(theta ~ Normal, mu_local ~ Normal, sigma ~ Exponential(1.0))
+#    Global theta (dim = 3): [log(phi/sigma), theta, mu_local]
+const MELDED_CONSTRAINED_POE      = meld([M_GAMMA, M_MULTI_PARAM], [:phi, :sigma], ProductOfExperts())
+const MELDED_CONSTRAINED_LOG_POOL = meld([M_GAMMA, M_MULTI_PARAM], [:phi, :sigma], LogPooling([0.3, 0.7]))
 
 
 @testset "Helper tests" begin
@@ -72,15 +50,16 @@ const MELDED_CONSTRAINED_LOG_POOL = meld(
             @test sub_params[3] == [10.0]
         end
 
-        @testset "MeldedModel convenience overload" begin
-            for melded in (MELDED_POE, MELDED_CONSTRAINED)
-                theta = collect(1.0:Float64(melded.param_map.dimension))
-                expected = MM.extract_submodel_params(melded.param_map, theta)
+        @testset "MeldedModel convenience overload - $type" for (type, melded) in [
+            ("Constrained", MELDED_POE),
+            ("Unconstrained", MELDED_CONSTRAINED_POE)
+        ]
+            theta = collect(1.0:Float64(melded.param_map.dimension))
+            expected = MM.extract_submodel_params(melded.param_map, theta)
 
-                actual = MM.extract_submodel_params(melded, theta)
-                @test actual == expected
-                @test typeof(actual) === typeof(expected)
-            end
+            actual = MM.extract_submodel_params(melded, theta)
+            @test actual == expected
+            @test typeof(actual) === typeof(expected)
         end
 
         @testset "Param extraction bounds tests" begin
@@ -256,7 +235,7 @@ end
             MELDED_POE,
             MELDED_DICT_1,
             MELDED_DICT_2,
-            MELDED_CONSTRAINED,
+            MELDED_CONSTRAINED_POE,
             MELDED_LOG_POOL,
             MELDED_CONSTRAINED_LOG_POOL,
         )
@@ -288,17 +267,17 @@ end
             # receives the transformed link value properly inside submodel logdensity
             theta = [0.2, 0.8, -0.5]
             phi_val, logjac = Bijectors.with_logabsdet_jacobian(
-                MELDED_CONSTRAINED.link.inv_b, theta[1]
+                MELDED_CONSTRAINED_POE.link.inv_b, theta[1]
             )
             @test logjac != 0.0
     
-            s1, s2 = MM.extract_submodel_params(MELDED_CONSTRAINED, theta)
+            s1, s2 = MM.extract_submodel_params(MELDED_CONSTRAINED_POE, theta)
             expected_lp =
-                LogDensityProblems.logdensity(MELDED_CONSTRAINED.submodels[1], s1) +
-                LogDensityProblems.logdensity(MELDED_CONSTRAINED.submodels[2], s2) -
+                LogDensityProblems.logdensity(MELDED_CONSTRAINED_POE.submodels[1], s1) +
+                LogDensityProblems.logdensity(MELDED_CONSTRAINED_POE.submodels[2], s2) -
                 logjac
     
-            actual_lp = LogDensityProblems.logdensity(MELDED_CONSTRAINED, theta)
+            actual_lp = LogDensityProblems.logdensity(MELDED_CONSTRAINED_POE, theta)
             @test actual_lp ≈ expected_lp
         end
     end
@@ -407,7 +386,7 @@ end
             theta_con = [0.2, 0.8, -0.5]
             melded_log_con = meld([M_GAMMA, M_MULTI_PARAM], [:phi, :sigma], pooling)
             @test LogDensityProblems.logdensity(melded_log_con, theta_con) ≈
-                  LogDensityProblems.logdensity(MELDED_CONSTRAINED, theta_con)
+                  LogDensityProblems.logdensity(MELDED_CONSTRAINED_POE, theta_con)
         end
 
         @testset "One-hot LogPooling matches Dictatorial($k)" for (k, melded_dict) in [
@@ -460,10 +439,10 @@ end
     end
 
     @testset "Constrained link untransformation" begin
-        d = LogDensityProblems.dimension(MELDED_CONSTRAINED)
+        d = LogDensityProblems.dimension(MELDED_CONSTRAINED_POE)
         sampler = AdvancedMH.RWMH(MvNormal(zeros(d), 0.25 * I))
 
-        draws = AbstractMCMC.sample(rng, MELDED_CONSTRAINED, sampler, n_draws, progress = false)
+        draws = AbstractMCMC.sample(rng, MELDED_CONSTRAINED_POE, sampler, n_draws, progress = false)
 
         # Linked parameters `phi` (Gamma) and `sigma` (Exponential) must lie in (0, Inf)
         @test all(d -> d.params[VarName{:phi}()] > 0.0, draws)
