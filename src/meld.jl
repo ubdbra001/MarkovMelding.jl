@@ -91,13 +91,22 @@ Validate that `pooling` is compatible with `M` submodels.
 By default, performs no validation and returns `nothing`. Specialized methods
 throw an error if `pooling` cannot be applied to `M` submodels:
 
-- `pooling::Dictatorial`: Throws a `BoundsError` if `pooling.dictator > M`.
+- `pooling::Dictatorial`: Throws an `ArgumentError` if `pooling.dictator > M`.
+- `pooling::LogPooling`: Throws an `ArgumentError` if `length(pooling.weights) != M`.
 """
 validate_pooling(pooling::AbstractPooling, M::Integer) = nothing
 
 function validate_pooling(pooling::Dictatorial, M::Integer)
     pooling.dictator <= M || throw(
         ArgumentError("Dictator pooling with index $(pooling.dictator) exceeds the number of submodels ($M)")
+    )
+    return nothing
+end
+
+function validate_pooling(pooling::LogPooling, M::Integer)
+    W = length(pooling.weights)
+    W == M || throw(
+        ArgumentError("Mismatch between number of sub-models $M and number of weights $W")
     )
     return nothing
 end

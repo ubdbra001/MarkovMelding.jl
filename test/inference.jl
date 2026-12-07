@@ -6,33 +6,24 @@ using Random
 using LinearAlgebra
 using MCMCChains
 
-# 1. Unconstrained (-Inf, Inf) 2-model meld (dimension = 3: shared link + mu_local, sigma)
-const MELDED_POE = meld(
-    [M_NORM_1, M_MULTI_PARAM],
-    [:phi, :theta],
-    ProductOfExperts(),
-)
+# 1. Unconstrained (-Inf, Inf) 2-model meld
+#    M_NORM_1(phi ~ Normal) + M_MULTI_PARAM(theta ~ Normal, mu_local ~ Normal, sigma ~ Exponential)
+#    Global theta (dim = 3): [phi/theta, mu_local, sigma]
+const MELDED_POE = meld([M_NORM_1, M_MULTI_PARAM], [:phi, :theta], ProductOfExperts())
 
-# 2. Dictatorial pooling fixtures (using 3 submodels lets you test first, middle, and last dictator)
-const MELDED_DICT_1 = meld(
-    [M_NORM_1, M_NORM_2, M_MULTI_PARAM],
-    [:phi, :theta, :theta],
-    Dictatorial(1),
-)
+# 2. Unconstrained (-Inf, Inf) 3-model melds
+#    M_NORM_1(phi ~ Normal) + M_NORM_2(theta ~ Normal, ...) + M_MULTI_PARAM(theta ~ Normal, mu_local ~ Normal, sigma ~ Exponential)
+#    Global theta (dim = 4): [phi/theta, ...local params...]
+const MELDED_DICT_1   = meld([M_NORM_1, M_NORM_2, M_MULTI_PARAM], [:phi, :theta, :theta], Dictatorial(1))
+const MELDED_DICT_2   = meld([M_NORM_1, M_NORM_2, M_MULTI_PARAM], [:phi, :theta, :theta], Dictatorial(2))
+const MELDED_LOG_POOL = meld([M_NORM_1, M_NORM_2, M_MULTI_PARAM], [:phi, :theta, :theta], LogPooling([0.2, 0.3, 0.5]))
 
-const MELDED_DICT_2 = meld(
-    [M_NORM_1, M_NORM_2, M_MULTI_PARAM],
-    [:phi, :theta, :theta],
-    Dictatorial(2),
-)
+# 3. Constrained (0, Inf) 2-model melds with non-first link placement
+#    M_GAMMA(phi ~ Gamma(2, 1)) + M_MULTI_PARAM(theta ~ Normal, mu_local ~ Normal, sigma ~ Exponential(1.0))
+#    Global theta (dim = 3): [log(phi/sigma), theta, mu_local]
+const MELDED_CONSTRAINED_POE      = meld([M_GAMMA, M_MULTI_PARAM], [:phi, :sigma], ProductOfExperts())
+const MELDED_CONSTRAINED_LOG_POOL = meld([M_GAMMA, M_MULTI_PARAM], [:phi, :sigma], LogPooling([0.3, 0.7]))
 
-# 3. Constrained (0, Inf) meld with non-first link placement
-# `M_GAMMA` links on `phi ~ Gamma(2, 1)` (pos 1) and `M_MULTI_PARAM` links on `sigma ~ Exponential(1.0)` (pos 3)
-const MELDED_CONSTRAINED = meld(
-    [M_GAMMA, M_MULTI_PARAM],
-    [:phi, :sigma],
-    ProductOfExperts(),
-)
 
 @testset "Helper tests" begin
     
@@ -59,15 +50,16 @@ const MELDED_CONSTRAINED = meld(
             @test sub_params[3] == [10.0]
         end
 
-        @testset "MeldedModel convenience overload" begin
-            for melded in (MELDED_POE, MELDED_CONSTRAINED)
-                theta = collect(1.0:Float64(melded.param_map.dimension))
-                expected = MM.extract_submodel_params(melded.param_map, theta)
+        @testset "MeldedModel convenience overload - $type" for (type, melded) in [
+            ("Constrained", MELDED_POE),
+            ("Unconstrained", MELDED_CONSTRAINED_POE)
+        ]
+            theta = collect(1.0:Float64(melded.param_map.dimension))
+            expected = MM.extract_submodel_params(melded.param_map, theta)
 
-                actual = MM.extract_submodel_params(melded, theta)
-                @test actual == expected
-                @test typeof(actual) === typeof(expected)
-            end
+            actual = MM.extract_submodel_params(melded, theta)
+            @test actual == expected
+            @test typeof(actual) === typeof(expected)
         end
 
         @testset "Param extraction bounds tests" begin
@@ -78,134 +70,339 @@ const MELDED_CONSTRAINED = meld(
     end
 
     @testset "Adjust prior logdensity tests" begin
-        priors_unconstrained = (Normal(0.0, 1.0), Logistic(2.0, 1.0), Normal(0.0, 2.0))
-        priors_constrained = (Gamma(2.0, 1.0), Exponential(1.0))
+        constrained = (
+            priors = (Gamma(2.0, 1.0), Exponential(1.0), Beta(2.0, 5.0)),
+            phi = 0.6
+        )
 
-        @testset "PoE pooling adjustments" begin
+        unconstrained = (
+            priors = (Normal(0.0, 1.0), Logistic(2.0, 1.0), Normal(0.0, 2.0)),
+            phi = 0.75
+        )
+
+        discrete = (
+            priors = (Poisson(3.0), Binomial(10, 0.4)),
+            phi = 4
+        )
+
+        @testset "ProductOfExperts - $name" for (name, priors, phi) in [
+                ("unconstrained", unconstrained...),
+                ("constrained", constrained...),
+                ("empty", (), 0.0),
+                ("outside prior support", constrained.priors, -1.0)
+            ]
+            
             poe = ProductOfExperts()
-
-            # Always 0.0 regardless of priors, phi value, or number of submodels
-            @test MM.adjust_prior_logdensity(poe, priors_unconstrained, 0.5) === 0.0
-            @test MM.adjust_prior_logdensity(poe, priors_constrained, 1.2) === 0.0
-            @test MM.adjust_prior_logdensity(poe, (), 0.0) === 0.0
-            # Even outside prior support, PoE performs no prior adjustment
-            @test MM.adjust_prior_logdensity(poe, priors_constrained, -1.0) === 0.0
+            @test MM.adjust_prior_logdensity(poe, priors, phi) === 0.0
         end
 
-        @testset "Dictatorial pooling adjustments" begin
-            phi_val = 0.75
-
-            # Dictator = 1 (first submodel): subtracts logpdf of priors 2 and 3
+        @testset "Dictatorial" begin
+            
             expected_1 = -(
-                Distributions.logpdf(priors_unconstrained[2], phi_val) +
-                Distributions.logpdf(priors_unconstrained[3], phi_val)
+                Distributions.logpdf(unconstrained.priors[2], unconstrained.phi) +
+                Distributions.logpdf(unconstrained.priors[3], unconstrained.phi)
             )
 
-            @test (@inferred MM.adjust_prior_logdensity(
-                Dictatorial(1), priors_unconstrained, phi_val
-            )) ≈ expected_1
-
-            # Dictator = 2 (middle submodel): subtracts logpdf of priors 1 and 3
             expected_2 = -(
-                Distributions.logpdf(priors_unconstrained[1], phi_val) +
-                Distributions.logpdf(priors_unconstrained[3], phi_val)
+                Distributions.logpdf(unconstrained.priors[1], unconstrained.phi) +
+                Distributions.logpdf(unconstrained.priors[3], unconstrained.phi)
             )
-            @test MM.adjust_prior_logdensity(
-                Dictatorial(2), priors_unconstrained, phi_val
-            ) ≈ expected_2
 
-            # Dictator = 3 (last submodel): subtracts logpdf of priors 1 and 2
             expected_3 = -(
-                Distributions.logpdf(priors_unconstrained[1], phi_val) +
-                Distributions.logpdf(priors_unconstrained[2], phi_val)
+                Distributions.logpdf(unconstrained.priors[1], unconstrained.phi) +
+                Distributions.logpdf(unconstrained.priors[2], unconstrained.phi)
             )
-            @test MM.adjust_prior_logdensity(
-                Dictatorial(3), priors_unconstrained, phi_val
-            ) ≈ expected_3
 
-            # Constrained priors (Gamma + Exponential)
-            @test MM.adjust_prior_logdensity(
-                Dictatorial(1), priors_constrained, 1.5
-            ) ≈ -Distributions.logpdf(priors_constrained[2], 1.5)
+            # Unconstrained Priors
+            @testset "Unconstrained Priors - Dictator $dict_idx" for (dict_idx, expected) in [
+                (1, expected_1),
+                (2, expected_2),
+                (3, expected_3),
 
-            # Single-prior tuple with Dictatorial(1): loop skips index 1, adjustment is 0.0
-            @test MM.adjust_prior_logdensity(
-                Dictatorial(1), (Normal(0, 1),), 0.5
-            ) === 0.0
+            ]
+                @test (@inferred MM.adjust_prior_logdensity(
+                    Dictatorial(dict_idx), unconstrained.priors, unconstrained.phi
+                )) ≈ expected
+
+            end
+
+            @testset "Constrained priors" begin               
+                expected_con = -(
+                    Distributions.logpdf(constrained.priors[2], constrained.phi) +
+                    Distributions.logpdf(constrained.priors[3], constrained.phi)
+                )
+                @test (@inferred MM.adjust_prior_logdensity(
+                    Dictatorial(1), constrained.priors, constrained.phi
+                )) ≈ expected_con
+            end
+        end
+
+        @testset "LogPooling" begin
+            @testset "Unconstrained priors - $type weights" for (type, weights) in [
+                ("normalised", [0.2, 0.3, 0.5])
+                ("unnormalised", [0.4, 0.6, 1.2])
+
+            ]
+                pooling = if type == "normalised"
+                    LogPooling(weights)
+                else
+                    @test_logs (:warn, r"sum"i) LogPooling(weights)
+                end
+
+                expected_norm = sum(
+                    (w - 1.0) * Distributions.logpdf(p, unconstrained.phi)
+                    for (w, p) in zip(weights, unconstrained.priors)
+                )
+                @test (@inferred MM.adjust_prior_logdensity(
+                    pooling, unconstrained.priors, unconstrained.phi
+                )) ≈ expected_norm
+            end
+
+            @testset "Constrained priors" begin
+                weights = [0.2, 0.5, 0.3]
+                expected_con = sum(
+                    (w - 1.0) * Distributions.logpdf(p, constrained.phi)
+                    for (w, p) in zip(weights, constrained.priors)
+                )
+                @test MM.adjust_prior_logdensity(
+                    LogPooling(weights), constrained.priors, constrained.phi
+                ) ≈ expected_con
+            end
+
+            @testset "Discrete priors" begin
+                w_disc = [0.25, 0.75]
+                expected_disc = sum(
+                    (w - 1.0) * Distributions.logpdf(p, discrete.phi)
+                    for (w, p) in zip(w_disc, discrete.priors)
+                )
+                @test (@inferred MM.adjust_prior_logdensity(
+                    LogPooling(w_disc), discrete.priors, discrete.phi
+                )) ≈ expected_disc
+            end
+
+            @testset "Out-of-support guard" begin
+                # w == 1.0 skips logpdf(-1.0) == -Inf to avoid 0.0 * -Inf = NaN
+                pooling = @test_logs (:warn, r"do not sum to 1\.0") LogPooling([1.0, 0.5, 1.0])
+                adj_out = MM.adjust_prior_logdensity(pooling, constrained.priors, -1.0)
+                @test !isnan(adj_out)
+                @test adj_out == Inf
+            end
+        end
+        
+        @testset "Cross-pooling identities" begin
+
+            @testset "Single-prior tuple always yields 0.0 adjustment - $type" for (type, pooling) in [
+                ("ProductOfExperts", ProductOfExperts()),
+                ("Dictatorial", Dictatorial(1)),
+                ("LogPooling", LogPooling([1.0])),
+            ]
+                single_prior = (Normal(0.0, 1.0),)
+                @test MM.adjust_prior_logdensity(pooling, single_prior, unconstrained.phi) == 0.0
+            end
+
+            @testset "All-ones LogPooling matches ProductOfExperts" begin
+                # In support
+                lp_ones_unc = @test_logs (:warn, r"do not sum to 1\.0") LogPooling(
+                    ones(length(unconstrained.priors))
+                )
+                @test MM.adjust_prior_logdensity(
+                    lp_ones_unc, unconstrained.priors, unconstrained.phi
+                ) == MM.adjust_prior_logdensity(ProductOfExperts(), unconstrained.priors, unconstrained.phi)
+                
+                # Out of support
+                lp_ones_con = @test_logs (:warn, r"do not sum to 1\.0") LogPooling(
+                    ones(length(constrained.priors))
+                )
+                @test MM.adjust_prior_logdensity(
+                    lp_ones_con, constrained.priors, -1.0
+                ) == MM.adjust_prior_logdensity(ProductOfExperts(), constrained.priors, -1.0)
+            end
+
+            @testset "One-hot weighted LogPooling matches Dictatorial($k)" for k in eachindex(unconstrained.priors)
+                one_hot = [i == k ? 1.0 : 0.0 for i in eachindex(unconstrained.priors)]
+                @test MM.adjust_prior_logdensity(
+                    LogPooling(one_hot), unconstrained.priors, unconstrained.phi
+                ) ≈ MM.adjust_prior_logdensity(Dictatorial(k), unconstrained.priors, unconstrained.phi)
+            end
         end
     end
 end
 
 @testset "LogDensityProblems interface & logdensity" begin
+
     @testset "Interface traits" begin
-        for melded in (MELDED_POE, MELDED_DICT_1, MELDED_DICT_2, MELDED_CONSTRAINED)
+        for melded in (
+            MELDED_POE,
+            MELDED_DICT_1,
+            MELDED_DICT_2,
+            MELDED_CONSTRAINED_POE,
+            MELDED_LOG_POOL,
+            MELDED_CONSTRAINED_LOG_POOL,
+        )
             @test LogDensityProblems.dimension(melded) == melded.param_map.dimension
             @test LogDensityProblems.capabilities(typeof(melded)) ==
                   LogDensityProblems.LogDensityOrder{0}()
         end
     end
 
-    @testset "Unconstrained PoE (zero log-Jacobian)" begin
-        # MELDED_POE: [M_NORM_1, M_MULTI_PARAM], dimension = 3
-        theta = [0.4, -1.2, 0.3]
-        s1, s2 = MM.extract_submodel_params(MELDED_POE, theta)
+    @testset "Product of Experts" begin
+        
+        @testset "Unconstrained (zero log-Jacobian)" begin
+            # MELDED_POE: [M_NORM_1, M_MULTI_PARAM], dimension = 3
+            theta = [0.4, -1.2, 0.3]
+            s1, s2 = MM.extract_submodel_params(MELDED_POE, theta)
 
-        # For (-Inf, Inf) links, inv_b is identity so logjac == 0 and PoE adjustment == 0
-        expected_lp =
-            LogDensityProblems.logdensity(MELDED_POE.submodels[1], s1) +
-            LogDensityProblems.logdensity(MELDED_POE.submodels[2], s2)
+            # For (-Inf, Inf) links, inv_b is identity so logjac == 0 and PoE adjustment == 0
+            expected_lp =
+                LogDensityProblems.logdensity(MELDED_POE.submodels[1], s1) +
+                LogDensityProblems.logdensity(MELDED_POE.submodels[2], s2)
 
-        actual_lp = LogDensityProblems.logdensity(MELDED_POE, theta)
-        @test actual_lp ≈ expected_lp
+            actual_lp = LogDensityProblems.logdensity(MELDED_POE, theta)
+            @test actual_lp ≈ expected_lp
+            
+        end
+
+        @testset "Constrained (non-zero log-Jacobian & non-first link)" begin
+            # Tests that -(M - 1) * logjac is subtracted AND that sigma at index 3 of M_MULTI_PARAM
+            # receives the transformed link value properly inside submodel logdensity
+            theta = [0.2, 0.8, -0.5]
+            phi_val, logjac = Bijectors.with_logabsdet_jacobian(
+                MELDED_CONSTRAINED_POE.link.inv_b, theta[1]
+            )
+            @test logjac != 0.0
+    
+            s1, s2 = MM.extract_submodel_params(MELDED_CONSTRAINED_POE, theta)
+            expected_lp =
+                LogDensityProblems.logdensity(MELDED_CONSTRAINED_POE.submodels[1], s1) +
+                LogDensityProblems.logdensity(MELDED_CONSTRAINED_POE.submodels[2], s2) -
+                logjac
+    
+            actual_lp = LogDensityProblems.logdensity(MELDED_CONSTRAINED_POE, theta)
+            @test actual_lp ≈ expected_lp
+        end
     end
 
-    @testset "Constrained PoE (non-zero log-Jacobian & non-first link)" begin
-        # MELDED_CONSTRAINED: [M_GAMMA (phi ~ Gamma), M_MULTI_PARAM (sigma ~ Exponential)]
-        # Tests that -(M - 1) * logjac is subtracted AND that sigma at index 3 of M_MULTI_PARAM
-        # receives the transformed link value properly inside submodel logdensity
-        theta = [0.2, 0.8, -0.5]
-        phi_val, logjac = Bijectors.with_logabsdet_jacobian(
-            MELDED_CONSTRAINED.link.inv_b, theta[1]
-        )
-        @test logjac != 0.0
-
-        s1, s2 = MM.extract_submodel_params(MELDED_CONSTRAINED, theta)
-        expected_lp =
-            LogDensityProblems.logdensity(MELDED_CONSTRAINED.submodels[1], s1) +
-            LogDensityProblems.logdensity(MELDED_CONSTRAINED.submodels[2], s2) -
-            logjac
-
-        actual_lp = LogDensityProblems.logdensity(MELDED_CONSTRAINED, theta)
-        @test actual_lp ≈ expected_lp
-    end
-
-    @testset "Dictatorial logdensity & dictator-swap invariant" begin
-        # MELDED_DICT_1 & MELDED_DICT_2: [M_NORM_1, M_NORM_2, M_MULTI_PARAM], dimension = 4
+    @testset "Dictatorial" begin
         theta = [0.6, -0.4, 0.2, 1.1]
-        phi_val, logjac = Bijectors.with_logabsdet_jacobian(
-            MELDED_DICT_1.link.inv_b, theta[1]
-        )
-        sub_thetas = MM.extract_submodel_params(MELDED_DICT_1, theta)
-        base_lp =
-            sum(LogDensityProblems.logdensity.(MELDED_DICT_1.submodels, sub_thetas)) -
-            2 * logjac
 
-        # 1. Analytical verification for Dictatorial(1)
-        expected_dict1 =
-            base_lp -
-            Distributions.logpdf(MELDED_DICT_1.link.priors[2], phi_val) -
-            Distributions.logpdf(MELDED_DICT_1.link.priors[3], phi_val)
-        @test LogDensityProblems.logdensity(MELDED_DICT_1, theta) ≈ expected_dict1
+        @testset "Non-dictator prior cancellation (Dictatorial($dict_idx))" for (dict_idx, melded) in [
+            (1, MELDED_DICT_1),
+            (2, MELDED_DICT_2),
+        ]
+            phi_val, logjac = Bijectors.with_logabsdet_jacobian(
+                melded.link.inv_b, theta[1]
+            )
+            sub_thetas = MM.extract_submodel_params(melded, theta)
+            priors = melded.link.priors
 
-        # 2. Algebraic invariant: swapping dictator from 1 to 2 shifts logdensity by
-        #    logpdf(prior_1, phi_val) - logpdf(prior_2, phi_val)
-        diff =
-            LogDensityProblems.logdensity(MELDED_DICT_1, theta) -
-            LogDensityProblems.logdensity(MELDED_DICT_2, theta)
-        expected_diff =
-            Distributions.logpdf(MELDED_DICT_1.link.priors[1], phi_val) -
-            Distributions.logpdf(MELDED_DICT_1.link.priors[2], phi_val)
-        @test diff ≈ expected_diff
+            submodel_lp = sum(LogDensityProblems.logdensity.(melded.submodels, sub_thetas))
+            base_lp = submodel_lp - 2 * logjac
+            
+            dropped_priors_lp = sum(
+                Distributions.logpdf(priors[i], phi_val)
+                for i in eachindex(priors) if i != dict_idx
+            )
+
+            expected_dict = base_lp - dropped_priors_lp
+            @test LogDensityProblems.logdensity(melded, theta) ≈ expected_dict
+        end
+
+        @testset "Switching dictator shifts logdensity by log-prior difference" begin
+            phi_val, _ = Bijectors.with_logabsdet_jacobian(
+                MELDED_DICT_1.link.inv_b, theta[1]
+            )
+            
+            diff =
+                LogDensityProblems.logdensity(MELDED_DICT_1, theta) -
+                LogDensityProblems.logdensity(MELDED_DICT_2, theta)
+            expected_diff =
+                Distributions.logpdf(MELDED_DICT_1.link.priors[1], phi_val) -
+                Distributions.logpdf(MELDED_DICT_1.link.priors[2], phi_val)
+            @test diff ≈ expected_diff
+        end
+
+    end
+
+    @testset "LogPooling" begin
+        @testset "Unconstrained (normalized & unnormalized)" begin
+            theta = [0.6, -0.4, 0.2, 1.1]
+            phi_val, logjac = Bijectors.with_logabsdet_jacobian(
+                MELDED_LOG_POOL.link.inv_b, theta[1]
+            )
+            sub_thetas = MM.extract_submodel_params(MELDED_LOG_POOL, theta)
+            base_lp =
+                sum(LogDensityProblems.logdensity.(MELDED_LOG_POOL.submodels, sub_thetas)) -
+                2 * logjac
+
+            expected_lp = base_lp + sum(
+                (w - 1.0) * Distributions.logpdf(p, phi_val)
+                for (w, p) in zip(MELDED_LOG_POOL.pooling.weights, MELDED_LOG_POOL.link.priors)
+            )
+            @test LogDensityProblems.logdensity(MELDED_LOG_POOL, theta) ≈ expected_lp
+        end
+
+        @testset "Constrained (non-zero log-Jacobian & non-first link)" begin
+            theta = [0.2, 0.8, -0.5]
+            phi_val, logjac = Bijectors.with_logabsdet_jacobian(
+                MELDED_CONSTRAINED_LOG_POOL.link.inv_b, theta[1]
+            )
+            @test logjac != 0.0
+
+            s1, s2 = MM.extract_submodel_params(MELDED_CONSTRAINED_LOG_POOL, theta)
+            expected_lp =
+                LogDensityProblems.logdensity(MELDED_CONSTRAINED_LOG_POOL.submodels[1], s1) +
+                LogDensityProblems.logdensity(MELDED_CONSTRAINED_LOG_POOL.submodels[2], s2) -
+                logjac +
+                sum(
+                    (w - 1.0) * Distributions.logpdf(p, phi_val)
+                    for (w, p) in zip(
+                        MELDED_CONSTRAINED_LOG_POOL.pooling.weights,
+                        MELDED_CONSTRAINED_LOG_POOL.link.priors,
+                    )
+                )
+            @test LogDensityProblems.logdensity(MELDED_CONSTRAINED_LOG_POOL, theta) ≈ expected_lp
+        end
+
+        @testset "Out-of-support boundary (w == 1.0 avoids NaN)" begin
+            pooling = @test_logs (:warn, r"do not sum to 1\.0") LogPooling([1.0, 0.5])
+            melded_boundary = meld([M_GAMMA, M_MULTI_PARAM], [:phi, :sigma], pooling)
+            lp = LogDensityProblems.logdensity(melded_boundary, [-1000.0, 0.8, -0.5])
+            @test lp == -Inf
+            @test !isnan(lp)
+        end
+    end
+
+    @testset "Cross-pooling identities" begin
+        @testset "All-ones LogPooling matches ProductOfExperts" begin
+            pooling = @test_logs (:warn, r"do not sum to 1\.0") LogPooling(ones(2))
+
+            # Unconstrained link (zero log-Jacobian)
+            theta_unc = [0.4, -1.2, 0.3]
+            melded_log_poe = meld([M_NORM_1, M_MULTI_PARAM], [:phi, :theta], pooling)
+            @test LogDensityProblems.logdensity(melded_log_poe, theta_unc) ≈
+                  LogDensityProblems.logdensity(MELDED_POE, theta_unc)
+
+            # Constrained link (non-zero log-Jacobian & non-first link)
+            theta_con = [0.2, 0.8, -0.5]
+            melded_log_con = meld([M_GAMMA, M_MULTI_PARAM], [:phi, :sigma], pooling)
+            @test LogDensityProblems.logdensity(melded_log_con, theta_con) ≈
+                  LogDensityProblems.logdensity(MELDED_CONSTRAINED_POE, theta_con)
+        end
+
+        @testset "One-hot LogPooling matches Dictatorial($k)" for (k, melded_dict) in [
+            (1, MELDED_DICT_1),
+            (2, MELDED_DICT_2)
+        ]
+            theta = [0.6, -0.4, 0.2, 1.1]
+            one_hot = [i == k ? 1.0 : 0.0 for i in 1:3]
+            melded_log_dict = meld(
+                [M_NORM_1, M_NORM_2, M_MULTI_PARAM],
+                [:phi, :theta, :theta],
+                LogPooling(one_hot),
+            )
+            @test LogDensityProblems.logdensity(melded_log_dict, theta) ≈
+                LogDensityProblems.logdensity(melded_dict, theta)
+        end
     end
 
     @testset "logdensity numerical boundaries" begin
@@ -242,10 +439,10 @@ end
     end
 
     @testset "Constrained link untransformation" begin
-        d = LogDensityProblems.dimension(MELDED_CONSTRAINED)
+        d = LogDensityProblems.dimension(MELDED_CONSTRAINED_POE)
         sampler = AdvancedMH.RWMH(MvNormal(zeros(d), 0.25 * I))
 
-        draws = AbstractMCMC.sample(rng, MELDED_CONSTRAINED, sampler, n_draws, progress = false)
+        draws = AbstractMCMC.sample(rng, MELDED_CONSTRAINED_POE, sampler, n_draws, progress = false)
 
         # Linked parameters `phi` (Gamma) and `sigma` (Exponential) must lie in (0, Inf)
         @test all(d -> d.params[VarName{:phi}()] > 0.0, draws)

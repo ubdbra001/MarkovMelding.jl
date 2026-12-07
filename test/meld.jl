@@ -139,6 +139,13 @@ end
         @test mm.pooling == Dictatorial(1)
     end
     
+    @testset "Valid melding with LogPooling" begin
+        mm = meld([M_NORM_1, M_NORM_2], [:phi, :theta], LogPooling([0.2, 0.8]))
+        @test mm isa MeldedModel
+        @test mm.pooling isa LogPooling
+        @test mm.pooling.weights == [0.2, 0.8]
+    end
+
     @testset "Valid melding with multi param model" begin
         mm = meld([M_NORM_1, M_MULTI_PARAM], [:phi, :theta], ProductOfExperts())
         @test mm isa MeldedModel
@@ -161,4 +168,17 @@ end
         @test_throws ArgumentError meld([M_NORM_1, M_INVALID_NODES], [:phi, bad_link], ProductOfExperts())
     end
 
+    @testset "Mismatches between models and pooling arguments" begin
+        submodels = [M_NORM_1, M_NORM_2]
+        links = [:phi, :theta]
+
+        @testset "Dictatorial" begin
+            @test_throws ArgumentError meld(submodels, links, Dictatorial(3))
+        end
+        
+        @testset "LogPooling" begin
+            @test_throws ArgumentError meld(submodels, links, LogPooling([1/3, 1/3, 1/3]))
+            @test_throws ArgumentError meld(submodels, links, LogPooling([1]))
+        end
+    end
 end

@@ -29,6 +29,25 @@ struct Dictatorial <: AbstractPooling
     end
 end
 
+"""
+    LogPooling(w::AbstractVector{<:Real})
+
+Logarithmic pooling, ``p_{\\text{pool}}(\\phi) \\propto \\prod_{m=1}^M p_m(\\phi)^{w_m}``: combines
+submodel priors on the link as a weighted geometric average using non-negative weights `w`.
+"""
+struct LogPooling <: AbstractPooling
+    weights::Vector{Float64}
+    function LogPooling(w::AbstractVector{<:Real})
+        isempty(w) && throw(ArgumentError("Weight vector is empty"))
+        any(isinf, w) && throw(ArgumentError("Invalid value in weight vector: Inf"))
+        any(isnan, w) && throw(ArgumentError("Invalid value in weight vector: NaN"))
+        any(<(0), w) && throw(ArgumentError("Invalid negative value in weight vector"))
+        all(==(0), w) && throw(ArgumentError("Weights vector needs at least 1 non-zero weight"))
+        sum(w) ≈ 1.0 || @warn("Values in weights vector do not sum to 1.0 ")
+        return new(Float64.(w))
+    end
+end
+
 """ SharedLink
 
 Holds details of link parameters
