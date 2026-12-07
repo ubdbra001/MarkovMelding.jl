@@ -1,7 +1,3 @@
-using Distributions
-using AbstractPPL: VarName
-
-
 @testset "Dictatorial Bounds" begin
     @testset "Lower Bounds - Dictator: $d" for (d) in [-1, 0]
         @test_throws ArgumentError Dictatorial(d)
